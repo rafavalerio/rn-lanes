@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/banner.jpg" alt="rn-lanes: parallel lanes for Expo and React Native apps" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.jpg">
+    <img src="assets/banner-light.jpg" alt="rn-lanes: parallel lanes for Expo and React Native apps" width="100%">
+  </picture>
 </p>
 
 <p align="center">
