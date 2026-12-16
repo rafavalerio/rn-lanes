@@ -1,0 +1,226 @@
+---
+name: expo-lanes
+description: Work on a task in an Expo / React Native app (an issue, a ticket or a plain description) in its own git worktree, with its own Metro port, its own iOS simulator that starts logged in, and a dev build verified against the branch's native code, so several tasks run in parallel with the main checkout without interference. Use when the user asks to "work on X in a worktree" or "in a lane", "run this in parallel", or invokes /expo-lanes.
+argument-hint: "<issue number, URL or task description> [--branch <name>]"
+---
+
+# expo-lanes: one lane per Expo / React Native task
+
+A lane is one task's own git worktree, Metro port, iOS simulator and verified dev build. Lanes run
+in parallel with each other and with the main checkout, and never collide.
+
+You are the lead session. You own the worktree, the code, the Metro process and the simulator. A
+cheaper subagent reads the Metro log for you. The main checkout, its Metro (port 8081 by default)
+and the simulator it uses belong to the engineer: never touch them.
+
+`TASK` = `node ~/.claude/skills/expo-lanes/scripts/task.mjs`
+
+This is shorthand for this file. Write the full command in every Bash call: zsh does not
+word-split a `$VAR`, so a shell variable that holds `node <path>` fails. Run `TASK` from the main
+checkout or from a task worktree; it finds the main checkout through git.
+
+Requirements: macOS with Xcode and an iOS simulator runtime, git, Node 20 or later, and an Expo
+app that uses a development build (`expo-dev-client`).
+
+## Isolation rules
+
+| Shared thing | How it stays apart |
+| --- | --- |
+| Source files | A worktree in a sibling folder `../<repo>-<task>`, on a new branch from the base (`origin/main` or the repo's default). |
+| Dependencies | The project's install command in the worktree. pnpm and bun link from a shared store, so they are fast. |
+| Local files (`.env`) | Symlinks to the main checkout's files (`linkFiles` in the settings). Never copies. |
+| Metro | Its own port from 8082 up. `prepare` reserves it until `remove`, so parallel runs never share a port. |
+| Simulator | A new simulator for this task only, `<prefix> <device> <task>`. It is a clone of the login template (see below), so it starts logged in. `remove` deletes it. |
+| Dev build | Reused, never rebuilt by default. It is verified when its native fingerprint matches the worktree. See "Dev builds" below. |
+
+Every command that edits, builds or runs code runs with the worktree as its working directory.
+Use absolute worktree paths in Read, Edit and Write. A path into the main checkout is a bug.
+
+## Step 0 - Setup (once per repo)
+
+Run `$TASK config`. If it says "No settings", do the setup with the engineer:
+
+1. Run `$TASK setup`. It detects the app folder, bundle ID, package manager, base branch, device,
+   `.env` files and native inputs, and prints them with a list of points to confirm.
+2. Show the engineer the values and the points, in plain words. Ask only about what is unsure or
+   is a choice: the simulator name prefix, the files to link, the app folder when there are
+   several. Ask also whether another tool in this repo starts Metro servers with a lease file
+   (`leaseRegistries`), and whether extra folders count as native inputs (for example a local
+   config-plugins folder).
+3. Save: `$TASK setup --write --set key=value ...`. Values are JSON when they parse as JSON, for
+   example `--set 'linkFiles=["apps/mobile/.env"]'`. The settings go to the engineer's personal
+   file (`~/.config/expo-lanes/projects.json`), keyed by the repo path. A team can commit the
+   same keys in `<repo>/.expo-lanes.json` instead; the personal file wins.
+
+Then offer to create the login template (see "The login template").
+
+## Step 1 - Understand the task
+
+- Issue number or URL: `gh issue view <n> --comments` from the main checkout. Read the linked
+  parent issues and design documents.
+- Pick a kebab-case task slug. Pick the branch name with the repo's own rules (read its
+  `CLAUDE.md`, `AGENTS.md` or contributing guide). Confirm slug and branch with the user in one
+  line.
+
+## Step 2 - Prepare the worktree
+
+Run in the background, because the install can take minutes:
+
+```bash
+$TASK prepare --task <slug> --branch <branch>
+```
+
+Add `--simulator "<name or udid>"` only when the user names a simulator. It must be shut down and
+free of leases; otherwise `prepare` stops with an error. `remove` never deletes a simulator the
+user named.
+
+It fetches the base, creates the worktree and the branch (no upstream), reserves a port, links the
+local files, installs, computes the native fingerprint, creates the task's simulator, boots it,
+installs a dev build, and prints a `STATE {...}` line. Several `prepare` runs can go in parallel:
+a lock serialises the git steps and the port choice. Tell the user three things from the output:
+- `Simulator:`: a clone of the template (logged in) or a fresh device (log in by hand).
+- The template's login age. A `WARNING` line means the login may have expired.
+- `Dev build:`: verified (matches the fingerprint) or `UNVERIFIED`.
+
+Keep `path`, `port`, `udid` and `log`. They are saved in the worktree's private git dir, so
+`$TASK status --worktree <path>` prints them again at any time.
+
+If prepare fails after the worktree exists, report the path. Do not delete it without a yes.
+
+## Step 3 - Start Metro (lead session, background)
+
+A subagent's background processes stop when its turn ends, so Metro belongs to you. Start it with
+Bash `run_in_background: true`:
+
+```bash
+node ~/.claude/skills/expo-lanes/scripts/task.mjs metro --worktree <path> > <log> 2>&1
+```
+
+`metro` starts the project's Expo CLI on the task's port from the worktree, boots the task's
+simulator, opens the dev build through its dev-client link to that port, and checks that exactly
+one app connected, on that simulator. Add `--clear` to reset Metro's cache.
+
+On a fresh simulator (not a clone), iOS asks "Open in <app>?" the first time. Watch the simulator
+and tap Open, or `metro` gives up after 120 s and stops Metro. A clone of the template already
+answered it.
+
+Wait for the line `Connected one app target on port <port>` in the log (Monitor with an
+until-loop on `grep -q`, not polling). If Metro exits, read the log tail and stop. Then run
+`$TASK status --worktree <path>`: the Metro line must say it serves this worktree.
+
+## The login template (share the login between simulators)
+
+An app keeps its login token in the simulator's Keychain (for example through
+`expo-secure-store`). `xcrun simctl clone` copies a whole simulator, Keychain and installed apps
+included. So the user logs in once on one template simulator, `<prefix> <device> template`, and
+every task simulator is a clone of it.
+
+- `$TASK template --status`: does the template exist, is it shut down, its build, its login age.
+- `$TASK template [--port <port>]`: creates the template if it is missing, boots it, installs the
+  dev build, shows the Simulator window and opens the dev build against a running Metro (port
+  8081 by default). The user logs in by hand. Never type the user's credentials.
+- `$TASK template --seal`: shuts the template down and records the seal date. Only a shut-down
+  template can be cloned, so run it as soon as the user says the login is done. `prepare`, `list`
+  and `template --status` print the login age, with a warning after `loginWarnDays` (7 by
+  default). The auth provider may end the session earlier or later, so the warning is a hint.
+
+Run `template` when `prepare` reports a fresh device, when the user asks, or when clones start
+logged out. A clone shares the template's auth client: signing out on one clone does not touch the
+template, but a session that the server ends ends for all of them.
+
+## Dev builds
+
+A native build takes many minutes. A simulator build runs on any simulator of the same
+architecture, so `prepare` never builds. It picks the build by the iOS native fingerprint
+(`@expo/fingerprint`, from the project's own dependencies): a hash of everything that goes into the
+native app (native dependencies, config plugins, the app config). The fingerprint ignores the
+generated `ios/` and `android/` folders, the version fields, and files that a build writes into
+`node_modules`, so a release bump or a past build does not change it.
+
+- **Verified build.** `save-build` stores a build in the build store
+  (`~/.cache/expo-lanes/<bundle id>/builds/<fingerprint>/`). `prepare` installs the saved
+  build whose fingerprint equals the worktree's. The newest 5 stay, plus every build a task or the
+  template uses.
+- **Unverified fallback.** When no saved build matches, `prepare` installs the newest copy on disk
+  (any simulator, Xcode DerivedData, a saved unverified copy) and says `UNVERIFIED`. Tell the
+  user, and run `native-check` before you trust a visual or behaviour result.
+
+After every native build (in the main checkout or a worktree), run:
+
+```bash
+$TASK save-build --worktree <checkout that built it>
+```
+
+It takes the newest DerivedData build of that checkout. It refuses a build that is older than the
+last commit to a native input, or a checkout with uncommitted native changes. Use `--force` only
+when the user confirms that the build matches: a wrong label makes every later result unreliable.
+
+To build locally without touching the engineer's Metro or simulator: create a temporary simulator,
+run `<expo cli> run:ios --no-bundler --device <its udid>` from the app folder in the background,
+then `save-build`, then delete the temporary simulator.
+
+Other commands:
+- `$TASK dev-builds`: verified builds with their branch and commit, then unverified copies.
+- `$TASK install-build --worktree <path>`: installs the saved build that matches the worktree now,
+  for example after a rebase. Relaunch the app afterwards.
+
+## Step 4 - Start the Metro steward (cheaper subagent)
+
+Spawn one `general-purpose` agent on a cheaper model (for example Sonnet) with this brief (fill in
+the values):
+
+> You are the Metro steward for worktree `<path>`, port `<port>`, simulator `<simulator>` (`<udid>`).
+> Metro already runs; its output goes to `<log>`. Never start, stop or restart Metro, never edit
+> files, never touch port 8081 or other simulators. When asked, read the new part of the log (track
+> the line count you read last), and answer with: bundle status (built, failed, how long), errors
+> and warnings with file:line and the first frames of each stack, and whether a reload happened
+> after a given time. Quote log lines exactly; do not guess causes. Now read the full log and report
+> the current state in five lines or fewer.
+
+Keep its agent id. Ask it again with SendMessage ("anything new since my edit to X?", "why did
+the bundle fail?") instead of reading the log yourself. Read the log yourself only to confirm a
+finding you will act on.
+
+## Step 5 - Drive the simulator
+
+- Use the iOS Simulator tools with the task's udid on every call. Never act on a simulator
+  without passing the udid.
+- Reload after a change that Fast Refresh may miss, or ask the steward whether the reload line
+  appeared.
+- Run `$TASK native-check --worktree <path>` before you report a visual or behaviour result. It
+  compares the worktree's fingerprint now with the installed build:
+  - "matches": the result is valid.
+  - `NATIVE CHANGE`: it lists the changed native sources. If a saved build matches, run
+    `install-build`. If not, say so and ask before a native build. After the build, run `save-build`.
+  - `UNVERIFIED`: the installed build has no recorded fingerprint. Report the result as
+    unverified, with the native inputs it lists.
+
+## Step 6 - Work, test, ship
+
+Follow the repo's own instructions (`CLAUDE.md`, `AGENTS.md`) from the worktree:
+- Unit tests and type checks run in the worktree.
+- Commit and push only when the user asks.
+- PR evidence: simulator screenshots from Step 5, test output.
+
+## Step 7 - Clean up (only on the user's word)
+
+1. `$TASK stop --worktree <path>`: stops this worktree's Metro (it checks that the port serves this
+   worktree) and shuts its simulator down.
+2. Tell the steward to stop (or stop messaging it).
+3. `$TASK remove --worktree <path>`: removes the worktree and deletes the simulator that `prepare`
+   created for it. It refuses uncommitted changes and keeps the branch. Delete the branch only
+   after its PR merges, and only with a yes.
+
+## When something is off
+
+- `$TASK list` shows every task (port, Metro, simulator, dev build), the template's login age, the
+  saved builds, and leftovers: task simulators that no task uses, tasks whose folder was deleted
+  by hand, and dead leases in other tools' lease files.
+- `$TASK prune` prints what it would delete. `$TASK prune --yes` deletes the leftover simulators
+  and forgets the missing tasks (`git worktree prune`). Run `--yes` only on the user's word. It
+  keeps branches and never edits other tools' lease files.
+- The app on the simulator shows another checkout's code: Metro serves the wrong root. Check the
+  `status` Metro line. Stop and ask; do not kill a process this skill did not start.
+- Metro fails with "too many open files" or watcher errors: several Metro servers each watch the
+  workspace. Report it; `watchman watch-del-all` affects the main checkout too, so ask first.
+- `$TASK config` prints the saved settings. To change one: `$TASK setup --write --set key=value`.
