@@ -1,4 +1,6 @@
-# rn-lanes
+<p align="center">
+  <img src="assets/banner.jpg" alt="rn-lanes: parallel lanes for Expo and React Native apps" width="100%">
+</p>
 
 **One lane per task.** A [Claude Code](https://docs.claude.com/en/docs/claude-code) skill that
 runs several tasks of an Expo / React Native app in parallel. Each task runs in its own lane, and
