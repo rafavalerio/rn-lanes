@@ -113,3 +113,7 @@ node --test
 - iOS only. Android emulators are not handled yet.
 - The login template works for apps that keep their login in the Keychain. A login that the
   server ends ends for every clone.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
