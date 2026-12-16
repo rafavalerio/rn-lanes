@@ -22,7 +22,7 @@ const options = ({ SourceSkips: S }) => ({
     "android/**/*",
     "**/node_modules/react-native-config/ios/ReactNativeConfig/GeneratedDotEnv.m",
     // Extra paths from the repo's settings (fingerprintIgnore), passed by task.mjs.
-    ...JSON.parse(process.env.EXPO_LANES_FP_IGNORE || "[]"),
+    ...JSON.parse(process.env.RN_LANES_FP_IGNORE || "[]"),
   ],
   sourceSkips: S.ExpoConfigVersions | S.ExpoConfigRuntimeVersionIfString | S.PackageJsonAndroidAndIosScriptsIfNotContainRun,
 });

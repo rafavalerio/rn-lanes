@@ -1,8 +1,10 @@
-# expo-lanes
+# rn-lanes
 
 **One lane per task.** A [Claude Code](https://docs.claude.com/en/docs/claude-code) skill that
 runs several tasks of an Expo / React Native app in parallel. Each task runs in its own lane, and
 lanes never collide.
+
+rn-lanes is a community project. It is not made or endorsed by Expo or Meta.
 
 A lane is:
 
@@ -25,30 +27,30 @@ A lane is:
 
 ## Install
 
-expo-lanes is a Claude Code plugin. This repo is also its marketplace. In a terminal:
+rn-lanes is a Claude Code plugin. This repo is also its marketplace. In a terminal:
 
 ```bash
-claude plugin marketplace add rafavalerio/expo-lanes
-claude plugin install expo-lanes@expo-lanes
+claude plugin marketplace add rafavalerio/rn-lanes
+claude plugin install rn-lanes@rn-lanes
 ```
 
-Or inside Claude Code: `/plugin marketplace add rafavalerio/expo-lanes`, then
-`/plugin install expo-lanes@expo-lanes`.
+Or inside Claude Code: `/plugin marketplace add rafavalerio/rn-lanes`, then
+`/plugin install rn-lanes@rn-lanes`.
 
-Then ask Claude Code to "work on <task> in a lane", or type `/expo-lanes <task>`.
+Then ask Claude Code to "work on <task> in a lane", or type `/rn-lanes <task>`.
 
 **Updates.** Auto-update is off by default for third-party marketplaces. Turn it on in `/plugin`
 (Marketplaces tab), or update by hand:
 
 ```bash
-claude plugin marketplace update expo-lanes
-claude plugin update expo-lanes@expo-lanes
+claude plugin marketplace update rn-lanes
+claude plugin update rn-lanes@rn-lanes
 ```
 
 ## First run in a repo: setup
 
 The first time, the skill runs `setup`. Setup detects the repo's settings, shows them to you, asks
-about the unsure ones, and saves them in `~/.config/expo-lanes/projects.json`, keyed by the
+about the unsure ones, and saves them in `~/.config/rn-lanes/projects.json`, keyed by the
 repo path. You can also run it by hand from a clone of this repo:
 
 ```bash
@@ -56,7 +58,7 @@ node scripts/task.mjs setup --repo <your app repo>            # show what it det
 node scripts/task.mjs setup --repo <your app repo> --write    # save it
 ```
 
-A team can commit the same keys in `<repo>/.expo-lanes.json`. Personal values win.
+A team can commit the same keys in `<repo>/.rn-lanes.json`. Personal values win.
 
 | Key | Detected from | Meaning |
 | --- | --- | --- |
@@ -70,7 +72,7 @@ A team can commit the same keys in `<repo>/.expo-lanes.json`. Personal values wi
 | `leaseRegistries` | none | lease files of other tools that start Metro servers; their ports count as taken |
 | `nativeInputs` | the app config, `package.json`, lockfile, `patches` | paths whose last commit dates a build check |
 | `fingerprintIgnore` | none | extra paths the fingerprint ignores |
-| `buildStore` | `~/.cache/expo-lanes/<bundle id>` | where verified builds are kept |
+| `buildStore` | `~/.cache/rn-lanes/<bundle id>` | where verified builds are kept |
 | `loginWarnDays` | 7 | warn when the template login is older; `null` turns it off |
 
 ## Commands
@@ -97,8 +99,8 @@ Install your clone as a local marketplace. Claude Code then loads the plugin str
 folder, so edits apply after `/reload-plugins` or in a new session:
 
 ```bash
-claude plugin marketplace add /path/to/your/expo-lanes
-claude plugin install expo-lanes@expo-lanes
+claude plugin marketplace add /path/to/your/rn-lanes
+claude plugin install rn-lanes@rn-lanes
 ```
 
 Check the plugin and run the tests:

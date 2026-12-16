@@ -1,11 +1,11 @@
 ---
-name: expo-lanes
-description: Work on a task in an Expo / React Native app (an issue, a ticket or a plain description) in its own git worktree, with its own Metro port, its own iOS simulator that starts logged in, and a dev build verified against the branch's native code, so several tasks run in parallel with the main checkout without interference. Use when the user asks to "work on X in a worktree" or "in a lane", "run this in parallel", or invokes /expo-lanes.
+name: rn-lanes
+description: Work on a task in an Expo / React Native app (an issue, a ticket or a plain description) in its own git worktree, with its own Metro port, its own iOS simulator that starts logged in, and a dev build verified against the branch's native code, so several tasks run in parallel with the main checkout without interference. Use when the user asks to "work on X in a worktree" or "in a lane", "run this in parallel", or invokes /rn-lanes.
 argument-hint: "<issue number, URL or task description> [--branch <name>]"
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/task.mjs" *)
 ---
 
-# expo-lanes: one lane per Expo / React Native task
+# rn-lanes: one lane per Expo / React Native task
 
 A lane is one task's own git worktree, Metro port, iOS simulator and verified dev build. Lanes run
 in parallel with each other and with the main checkout, and never collide.
@@ -51,8 +51,8 @@ Run `$TASK config`. If it says "No settings", do the setup with the engineer:
    config-plugins folder).
 3. Save: `$TASK setup --write --set key=value ...`. Values are JSON when they parse as JSON, for
    example `--set 'linkFiles=["apps/mobile/.env"]'`. The settings go to the engineer's personal
-   file (`~/.config/expo-lanes/projects.json`), keyed by the repo path. A team can commit the
-   same keys in `<repo>/.expo-lanes.json` instead; the personal file wins.
+   file (`~/.config/rn-lanes/projects.json`), keyed by the repo path. A team can commit the
+   same keys in `<repo>/.rn-lanes.json` instead; the personal file wins.
 
 Then offer to create the login template (see "The login template").
 
@@ -140,7 +140,7 @@ generated `ios/` and `android/` folders, the version fields, and files that a bu
 `node_modules`, so a release bump or a past build does not change it.
 
 - **Verified build.** `save-build` stores a build in the build store
-  (`~/.cache/expo-lanes/<bundle id>/builds/<fingerprint>/`). `prepare` installs the saved
+  (`~/.cache/rn-lanes/<bundle id>/builds/<fingerprint>/`). `prepare` installs the saved
   build whose fingerprint equals the worktree's. The newest 5 stay, plus every build a task or the
   template uses.
 - **Unverified fallback.** When no saved build matches, `prepare` installs the newest copy on disk

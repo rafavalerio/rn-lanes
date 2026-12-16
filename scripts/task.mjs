@@ -18,7 +18,7 @@
 //   dev-builds                               saved (verified) builds, then other copies on disk
 //   template [--port <metro port>] | template --seal | template --status
 //
-// Settings: see lib/config.mjs. State per task: <worktree git dir>/expo-lanes.json (never tracked).
+// Settings: see lib/config.mjs. State per task: <worktree git dir>/rn-lanes.json (never tracked).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -30,7 +30,7 @@ const FINGERPRINT = join(HERE, "fingerprint.cjs");
 const HOME = process.env.HOME;
 const SIM_ROOT = join(HOME, "Library/Developer/CoreSimulator/Devices");
 const DERIVED_DATA = join(HOME, "Library/Developer/Xcode/DerivedData");
-const PREPARE_LOCK = `/private/tmp/expo-lanes-prepare-${process.getuid()}.lock`;
+const PREPARE_LOCK = `/private/tmp/rn-lanes-prepare-${process.getuid()}.lock`;
 
 const fail = (message) => { console.error(message); process.exit(1); };
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -125,7 +125,7 @@ function worktreeRoot(path) {
   if (!root) fail(`Not inside a git checkout: ${path || process.cwd()}`);
   return root;
 }
-const stateFile = (root) => join(resolve(root, run("git", ["-C", root, "rev-parse", "--git-dir"])), "expo-lanes.json");
+const stateFile = (root) => join(resolve(root, run("git", ["-C", root, "rev-parse", "--git-dir"])), "rn-lanes.json");
 function readState(root) {
   const state = readJson(stateFile(root));
   if (!state) fail(`No task state in ${root}. Run prepare first.`);
@@ -139,7 +139,7 @@ function taskStates() {
   const dir = join(REPO, ".git/worktrees");
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
-    .map((name) => readJson(join(dir, name, "expo-lanes.json")))
+    .map((name) => readJson(join(dir, name, "rn-lanes.json")))
     .filter(Boolean)
     .map((state) => ({ ...state, present: existsSync(state.path) }));
 }
@@ -214,7 +214,7 @@ const buildsDir = () => join(X.store, "builds"); // builds/<fingerprint>/{<App>.
 const unverifiedDir = () => join(X.store, "unverified"); // the newest unverified copy, a last resort
 const templateFile = () => join(X.store, "template.json");
 const appIn = (dir) => (existsSync(dir) ? readdirSync(dir).find((f) => f.endsWith(".app")) : null);
-const fpEnv = () => ({ ...process.env, EXPO_LANES_FP_IGNORE: JSON.stringify(X.cfg.fingerprintIgnore || []) });
+const fpEnv = () => ({ ...process.env, RN_LANES_FP_IGNORE: JSON.stringify(X.cfg.fingerprintIgnore || []) });
 
 // The checkout's iOS native fingerprint, or null when it cannot be computed (no node_modules yet).
 function fingerprintOf(root, outFile) {

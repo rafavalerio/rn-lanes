@@ -1,5 +1,5 @@
 {
-  "name": "expo-lanes",
+  "name": "rn-lanes",
   "description": "One lane per Expo / React Native task: its own git worktree, Metro port, logged-in iOS simulator and fingerprint-verified dev build, so tasks run in parallel without colliding.",
   "version": "0.1.0",
   "license": "MIT",
@@ -7,8 +7,8 @@
     "name": "Rafael Valerio",
     "url": "https://github.com/rafavalerio"
   },
-  "homepage": "https://github.com/rafavalerio/expo-lanes",
-  "repository": "https://github.com/rafavalerio/expo-lanes",
+  "homepage": "https://github.com/rafavalerio/rn-lanes",
+  "repository": "https://github.com/rafavalerio/rn-lanes",
   "keywords": [
     "expo",
     "react-native",

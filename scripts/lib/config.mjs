@@ -1,15 +1,15 @@
 // Per-repo settings: detected once by `setup`, confirmed by the engineer, then saved.
 //
-// Lookup order (later wins): detected defaults < <repo>/.expo-lanes.json (shared, optional)
-// < the personal file (~/.config/expo-lanes/projects.json, keyed by the main checkout path).
+// Lookup order (later wins): detected defaults < <repo>/.rn-lanes.json (shared, optional)
+// < the personal file (~/.config/rn-lanes/projects.json, keyed by the main checkout path).
 // `setup` writes the personal file; a team can commit the repo file instead.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
-export const PERSONAL_FILE = process.env.EXPO_LANES_CONFIG || join(homedir(), ".config/expo-lanes/projects.json");
-export const REPO_FILE = ".expo-lanes.json";
+export const PERSONAL_FILE = process.env.RN_LANES_CONFIG || join(homedir(), ".config/rn-lanes/projects.json");
+export const REPO_FILE = ".rn-lanes.json";
 
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const tryRun = (cmd, args, cwd) => { try { return run(cmd, args, cwd); } catch { return null; } };
@@ -163,7 +163,7 @@ export function detect(repo) {
     // Files whose change makes a native build stale; save-build refuses a build older than their last commit.
     nativeInputs: [inApp("package.json"), ...APP_CONFIGS.map(inApp), "patches", ...(lockfile ? [lockfile] : [])],
     fingerprintIgnore: [],
-    buildStore: `{home}/.cache/expo-lanes/${bundleId || basename(repo)}`,
+    buildStore: `{home}/.cache/rn-lanes/${bundleId || basename(repo)}`,
     loginWarnDays: 7,
   };
   notes.push(`simulatorPrefix: simulators will be named "${config.simulatorPrefix} ${config.deviceName} <task>"; the login template "${config.simulatorPrefix} ${config.deviceName} template".`);
