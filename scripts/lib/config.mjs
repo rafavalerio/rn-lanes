@@ -132,11 +132,22 @@ export function detect(repo) {
 
   const expo = expoConfig(repo, appDir, pm);
   const bundleId = expo?.ios?.bundleIdentifier;
-  if (!bundleId) notes.push("bundleId: no ios.bundleIdentifier found in the Expo config; set it by hand.");
+  if (!bundleId) {
+    const slug = String(expo?.slug || basename(repo)).toLowerCase().replace(/[^a-z0-9-]/g, "");
+    notes.push(
+      `bundleId: the Expo config has no ios.bundleIdentifier. Add one to the app config and commit it, ` +
+        `for example "ios": { "bundleIdentifier": "com.<your name>.${slug}" }, then run setup again. ` +
+        `Do not only --set it here: without one, the first native build writes its own into the app config.`,
+    );
+  }
 
   const head = tryRun("git", ["-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
-  const baseRef = head || (tryRun("git", ["-C", repo, "rev-parse", "--verify", "--quiet", "origin/main"]) ? "origin/main" : "origin/master");
-  if (!head) notes.push(`baseRef: origin/HEAD is not set; guessed ${baseRef}.`);
+  const hasRef = (ref) => tryRun("git", ["-C", repo, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  const hasOrigin = (tryRun("git", ["-C", repo, "remote"]) || "").split("\n").includes("origin");
+  const local = tryRun("git", ["-C", repo, "branch", "--show-current"]) || "main";
+  const baseRef = head || ["origin/main", "origin/master"].find(hasRef) || (hasOrigin ? "origin/main" : local);
+  if (!head && hasOrigin) notes.push(`baseRef: origin/HEAD is not set; guessed ${baseRef}.`);
+  if (!hasOrigin) notes.push(`baseRef: no origin remote; new lanes branch from the local branch ${baseRef}.`);
 
   const runtimes = JSON.parse(tryRun("xcrun", ["simctl", "list", "runtimes", "available", "-j"]) || '{"runtimes":[]}').runtimes;
   const device = pickDeviceType(runtimes);

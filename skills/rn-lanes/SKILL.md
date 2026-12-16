@@ -46,7 +46,10 @@ Run `$TASK config`. If it says "No settings", do the setup with the engineer:
    `.env` files and native inputs, and prints them with a list of points to confirm.
 2. Show the engineer the values and the points, in plain words. Ask only about what is unsure or
    is a choice: the simulator name prefix, the files to link, the app folder when there are
-   several. Ask also whether another tool in this repo starts Metro servers with a lease file
+   several. If the bundle ID is missing, offer to add `ios.bundleIdentifier` to the app config
+   and commit it (with the engineer's yes and their chosen value), then run setup again. Never
+   only `--set` it: the first native build would write a different one into the app config.
+   Ask also whether another tool in this repo starts Metro servers with a lease file
    (`leaseRegistries`), and whether extra folders count as native inputs (for example a local
    config-plugins folder).
 3. Save: `$TASK setup --write --set key=value ...`. Values are JSON when they parse as JSON, for
@@ -54,7 +57,9 @@ Run `$TASK config`. If it says "No settings", do the setup with the engineer:
    file (`~/.config/rn-lanes/projects.json`), keyed by the repo path. A team can commit the
    same keys in `<repo>/.rn-lanes.json` instead; the personal file wins.
 
-Then offer to create the login template (see "The login template").
+Then run `$TASK dev-builds`. With no saved build, offer the local build first (see "Dev builds"):
+the login template and every lane need one. Then offer to create the login template (see "The
+login template"). An app with no login can skip the template: lanes then use fresh simulators.
 
 ## Step 1 - Understand the task
 
@@ -160,6 +165,12 @@ when the user confirms that the build matches: a wrong label makes every later r
 To build locally without touching the engineer's Metro or simulator: create a temporary simulator,
 run `<expo cli> run:ios --no-bundler --device <its udid>` from the app folder in the background,
 then `save-build`, then delete the temporary simulator.
+
+The first native build of a project runs `expo prebuild`, which can change tracked files once: it
+writes `ios.bundleIdentifier` into the app config when it is missing, and points the `ios` and
+`android` scripts in `package.json` at `expo run:*`. `save-build` refuses a checkout with
+uncommitted native changes, and those script lines count in the fingerprint. So after the first
+build, run `git status`, show the engineer the diff, and offer to commit it. Then run `save-build`.
 
 Other commands:
 - `$TASK dev-builds`: verified builds with their branch and commit, then unverified copies.
