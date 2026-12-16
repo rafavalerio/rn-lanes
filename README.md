@@ -25,22 +25,35 @@ A lane is:
 
 ## Install
 
+expo-lanes is a Claude Code plugin. This repo is also its marketplace. In a terminal:
+
 ```bash
-git clone <this repo> ~/Projects/expo-lanes
-ln -s ~/Projects/expo-lanes ~/.claude/skills/expo-lanes
+claude plugin marketplace add rafavalerio/expo-lanes
+claude plugin install expo-lanes@expo-lanes
 ```
 
-Then ask Claude Code to "work on <task> in a worktree", or type `/expo-lanes <task>`.
+Or inside Claude Code: `/plugin marketplace add rafavalerio/expo-lanes`, then
+`/plugin install expo-lanes@expo-lanes`.
+
+Then ask Claude Code to "work on <task> in a lane", or type `/expo-lanes <task>`.
+
+**Updates.** Auto-update is off by default for third-party marketplaces. Turn it on in `/plugin`
+(Marketplaces tab), or update by hand:
+
+```bash
+claude plugin marketplace update expo-lanes
+claude plugin update expo-lanes@expo-lanes
+```
 
 ## First run in a repo: setup
 
 The first time, the skill runs `setup`. Setup detects the repo's settings, shows them to you, asks
 about the unsure ones, and saves them in `~/.config/expo-lanes/projects.json`, keyed by the
-repo path. You can also run it by hand:
+repo path. You can also run it by hand from a clone of this repo:
 
 ```bash
-node ~/.claude/skills/expo-lanes/scripts/task.mjs setup            # show what it detected
-node ~/.claude/skills/expo-lanes/scripts/task.mjs setup --write    # save it
+node scripts/task.mjs setup --repo <your app repo>            # show what it detected
+node scripts/task.mjs setup --repo <your app repo> --write    # save it
 ```
 
 A team can commit the same keys in `<repo>/.expo-lanes.json`. Personal values win.
@@ -78,9 +91,20 @@ All commands: `node scripts/task.mjs <command>`, run from the main checkout or a
 | `stop` / `remove` | stop Metro and the simulator / delete the worktree and its simulator |
 | `prune [--yes]` | delete simulators with no task, forget tasks whose folder is gone |
 
-## Tests
+## Develop
+
+Install your clone as a local marketplace. Claude Code then loads the plugin straight from your
+folder, so edits apply after `/reload-plugins` or in a new session:
 
 ```bash
+claude plugin marketplace add /path/to/your/expo-lanes
+claude plugin install expo-lanes@expo-lanes
+```
+
+Check the plugin and run the tests:
+
+```bash
+claude plugin validate . --strict
 node --test
 ```
 

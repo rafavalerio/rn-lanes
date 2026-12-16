@@ -1,0 +1,11 @@
+{
+  "name": "expo-lanes",
+  "owner": { "name": "Rafael Valerio", "url": "https://github.com/rafavalerio" },
+  "plugins": [
+    {
+      "name": "expo-lanes",
+      "source": "./",
+      "description": "One lane per Expo / React Native task: its own worktree, Metro port, logged-in iOS simulator and verified dev build."
+    }
+  ]
+}

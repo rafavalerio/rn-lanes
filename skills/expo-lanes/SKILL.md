@@ -2,6 +2,7 @@
 name: expo-lanes
 description: Work on a task in an Expo / React Native app (an issue, a ticket or a plain description) in its own git worktree, with its own Metro port, its own iOS simulator that starts logged in, and a dev build verified against the branch's native code, so several tasks run in parallel with the main checkout without interference. Use when the user asks to "work on X in a worktree" or "in a lane", "run this in parallel", or invokes /expo-lanes.
 argument-hint: "<issue number, URL or task description> [--branch <name>]"
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/task.mjs" *)
 ---
 
 # expo-lanes: one lane per Expo / React Native task
@@ -13,10 +14,11 @@ You are the lead session. You own the worktree, the code, the Metro process and 
 cheaper subagent reads the Metro log for you. The main checkout, its Metro (port 8081 by default)
 and the simulator it uses belong to the engineer: never touch them.
 
-`TASK` = `node ~/.claude/skills/expo-lanes/scripts/task.mjs`
+`TASK` = `node "${CLAUDE_PLUGIN_ROOT}/scripts/task.mjs"`
 
-This is shorthand for this file. Write the full command in every Bash call: zsh does not
-word-split a `$VAR`, so a shell variable that holds `node <path>` fails. Run `TASK` from the main
+This is shorthand for this file. Write the full command, with the quotes, in every Bash call:
+the path may contain spaces, and zsh does not word-split a `$VAR`, so a shell variable that holds
+`node <path>` fails. Run `TASK` from the main
 checkout or from a task worktree; it finds the main checkout through git.
 
 Requirements: macOS with Xcode and an iOS simulator runtime, git, Node 20 or later, and an Expo
@@ -93,7 +95,7 @@ A subagent's background processes stop when its turn ends, so Metro belongs to y
 Bash `run_in_background: true`:
 
 ```bash
-node ~/.claude/skills/expo-lanes/scripts/task.mjs metro --worktree <path> > <log> 2>&1
+node "${CLAUDE_PLUGIN_ROOT}/scripts/task.mjs" metro --worktree <path> > <log> 2>&1
 ```
 
 `metro` starts the project's Expo CLI on the task's port from the worktree, boots the task's
