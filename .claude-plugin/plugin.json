@@ -3,6 +3,7 @@
   "description": "One lane per Expo / React Native task: its own git worktree, Metro port, logged-in iOS simulator and fingerprint-verified dev build, so tasks run in parallel without colliding.",
   "version": "0.1.0",
   "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
   "author": {
     "name": "Rafael Valerio",
     "url": "https://github.com/rafavalerio"
