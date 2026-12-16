@@ -11,22 +11,32 @@
 
 ---
 
-## Why
+## What it does
 
-You want Claude Code to work on three tickets at once. With a mobile app, the three sessions fight
-over the same things: one Metro server on port 8081, one simulator, one login, one dev build. A
-change on one branch reloads the app of another, and every new simulator starts logged out.
+rn-lanes is a Claude Code skill for Expo and React Native apps. It runs each task in an isolated
+**lane**, so several tasks can run at the same time on one Mac.
 
-rn-lanes gives each task its own **lane**:
+Parallel tasks normally share one Metro server, one simulator, one login and one dev build. A
+change on one branch then reloads the app of another, and each new simulator starts logged out.
+A lane separates all four:
 
-| | Each lane gets | So that |
+| | Each lane gets | Result |
 | --- | --- | --- |
 | 🌳 | **Its own git worktree:** a sibling folder `../<repo>-<task>` on a new branch, with its own `node_modules` | branches never share files |
 | 🔌 | **Its own Metro port**, from 8082 up, reserved until the lane is removed | servers never clash |
-| 📱 | **Its own iOS simulator, already logged in**, cloned from a template you log in to once | you never log in again for a new task |
-| ✅ | **A verified dev build**, matched to the branch by its native fingerprint | you rebuild only when native code changes |
+| 📱 | **Its own iOS simulator, already logged in**, cloned from a template you log in to once | no login for a new task |
+| ✅ | **A verified dev build**, matched to the branch by its native fingerprint | a rebuild only when native code changes |
 
-Your main checkout, its Metro and your own simulator stay untouched.
+For each task, Claude:
+
+1. Creates the worktree and branch, installs dependencies and links your local `.env` files.
+2. Reserves a Metro port and clones the logged-in simulator.
+3. Installs the saved dev build that matches the branch's native code, or warns that none matches.
+4. Starts Metro and opens the app on the lane's simulator.
+5. Does the task. A cheaper subagent watches the Metro log and reports errors.
+6. Removes the worktree and simulator when you say so.
+
+Your main checkout, its Metro and your own simulator are never touched.
 
 ## Requirements
 
