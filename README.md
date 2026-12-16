@@ -3,8 +3,7 @@
 </p>
 
 <p align="center">
-  <b>Run several tasks of one Expo / React Native app at the same time, without collisions.</b><br>
-  A <a href="https://code.claude.com/docs/en/overview">Claude Code</a> plugin. iOS simulator, macOS.
+  <b>Run several tasks of one Expo / React Native app at the same time, without collisions.</b>
 </p>
 
 ---
