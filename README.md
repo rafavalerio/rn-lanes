@@ -29,14 +29,17 @@ A lane separates all four:
 
 For each task, Claude:
 
-1. Creates the worktree and branch, installs dependencies and links your local `.env` files.
+1. Reuses what fits: a lane from earlier, the worktree it already works in, or a branch that
+   exists. Otherwise it creates the worktree and branch, installs dependencies and links your
+   local `.env` files.
 2. Reserves a Metro port and clones the logged-in simulator.
 3. Installs the saved dev build that matches the branch's native code, or warns that none matches.
 4. Starts Metro and opens the app on the lane's simulator.
 5. Does the task. A cheaper subagent watches the Metro log and reports errors.
 6. Removes the worktree and simulator when you say so.
 
-Your main checkout, its Metro and your own simulator are never touched.
+Your main checkout, its Metro and your own simulator are left alone unless you ask Claude to use
+them. Name a simulator and the lane uses it instead of a new one; removing the lane keeps it.
 
 ## Requirements
 
@@ -72,6 +75,10 @@ Ask Claude Code in your app's repo:
 > Work on issue 123 in a lane.
 
 > Fix the login button colour in a lane, and the settings crash in another.
+
+> Run this worktree's app on its own simulator.
+
+> Review the `feat/cart` branch in a lane, on my iPhone 16 simulator.
 
 Or type `/rn-lanes <issue number, URL or description>`.
 
@@ -152,7 +159,8 @@ app's main checkout or one of its lanes: `node scripts/task.mjs <command>`.
 | --- | --- |
 | `setup [--write] [--set key=value]` | detect, show and save the repo's settings |
 | `config` | print the saved settings |
-| `prepare --task <slug> [--branch <b>] [--base <ref>]` | create the worktree, install, create the simulator, install a dev build |
+| `prepare --task <slug> [--branch <b>] [--base <ref>]` | create the worktree (on a new or an existing branch), install, create the simulator, install a dev build |
+| `prepare --worktree <path> [--task <slug>]` | make an existing worktree a lane, as it is; on a lane, `--simulator <name>` switches its simulator |
 | `metro [--worktree <path>] [--clear]` | start Metro on the lane's port and connect the lane's simulator |
 | `status` / `list` | one lane / every lane, the template, saved builds, leftovers |
 | `native-check` | compare the branch's native fingerprint with the installed build |
@@ -160,7 +168,7 @@ app's main checkout or one of its lanes: `node scripts/task.mjs <command>`.
 | `install-build` | install the saved build that matches the branch now |
 | `dev-builds` | list saved builds, then unverified copies on disk |
 | `template [--port <p>]` / `--seal` / `--status` | open the login template / seal it / show its state |
-| `stop` / `remove` | stop Metro and the simulator / delete the worktree and its simulator |
+| `stop` / `remove` | stop Metro and the simulator / delete the worktree and its simulator (an adopted worktree stays: the lane is only released) |
 | `prune [--yes]` | delete simulators with no lane, forget lanes whose folder is gone |
 
 </details>

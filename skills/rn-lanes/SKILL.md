@@ -1,7 +1,7 @@
 ---
 name: rn-lanes
-description: Work on a task in an Expo / React Native app (an issue, a ticket or a plain description) in its own git worktree, with its own Metro port, its own iOS simulator that starts logged in, and a dev build verified against the branch's native code, so several tasks run in parallel with the main checkout without interference. Use when the user asks to "work on X in a worktree" or "in a lane", "run this in parallel", or invokes /rn-lanes.
-argument-hint: "<issue number, URL or task description> [--branch <name>]"
+description: Work on a task in an Expo / React Native app (an issue, a ticket or a plain description) in its own git worktree, with its own Metro port, its own iOS simulator that starts logged in, and a dev build verified against the branch's native code, so several tasks run in parallel with the main checkout without interference. Reuses what exists: a lane from earlier, a worktree the session or the user already has, an existing branch, or a simulator the user names. Use when the user asks to "work on X in a worktree" or "in a lane", "run this in parallel", to continue or resume a lane, to run the app from this worktree on its own simulator, or invokes /rn-lanes.
+argument-hint: "<issue number, URL or task description> [--branch <name>] [--worktree <path>] [--simulator <name>]"
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/task.mjs" *)
 ---
 
@@ -12,7 +12,11 @@ in parallel with each other and with the main checkout, and never collide.
 
 You are the lead session. You own the worktree, the code, the Metro process and the simulator. A
 cheaper subagent reads the Metro log for you. The main checkout, its Metro (port 8081 by default)
-and the simulator it uses belong to the engineer: never touch them.
+and the simulator it uses belong to the engineer: leave them alone unless the engineer asks you, in
+this conversation, to use them. When they do, use what they named and nothing more.
+
+Reuse before you create. A new lane costs a worktree, an install and a simulator, so make one only
+when nothing that exists fits the task (see "Pick the lane").
 
 `TASK` = `node "${CLAUDE_PLUGIN_ROOT}/scripts/task.mjs"`
 
@@ -28,15 +32,15 @@ app that uses a development build (`expo-dev-client`).
 
 | Shared thing | How it stays apart |
 | --- | --- |
-| Source files | A worktree in a sibling folder `../<repo>-<task>`, on a new branch from the base (`origin/main` or the repo's default). |
+| Source files | A worktree in a sibling folder `../<repo>-<task>`, on a new branch from the base (`origin/main` or the repo's default), or on an existing branch. Or a worktree that already exists, adopted as it is. |
 | Dependencies | The project's install command in the worktree. pnpm and bun link from a shared store, so they are fast. |
 | Local files (`.env`) | Symlinks to the main checkout's files (`linkFiles` in the settings). Never copies. |
 | Metro | Its own port from 8082 up. `prepare` reserves it until `remove`, so parallel runs never share a port. |
-| Simulator | A new simulator for this task only, `<prefix> <device> <task>`. It is a clone of the login template (see below), so it starts logged in. `remove` deletes it. |
+| Simulator | A new simulator for this task only, `<prefix> <device> <task>`. It is a clone of the login template (see below), so it starts logged in. `remove` deletes it. Or a simulator the user names, which `remove` keeps. |
 | Dev build | Reused, never rebuilt by default. It is verified when its native fingerprint matches the worktree. See "Dev builds" below. |
 
 Every command that edits, builds or runs code runs with the worktree as its working directory.
-Use absolute worktree paths in Read, Edit and Write. A path into the main checkout is a bug.
+Use absolute worktree paths in Read, Edit and Write. In a lane, a path into the main checkout is a bug.
 
 ## Step 0 - Setup (once per repo)
 
@@ -61,30 +65,70 @@ Then run `$TASK dev-builds`. With no saved build, offer the local build first (s
 the login template and every lane need one. Then offer to create the login template (see "The
 login template"). An app with no login can skip the template: lanes then use fresh simulators.
 
-## Step 1 - Understand the task
+## Step 1 - Understand the task and pick the lane
 
 - Issue number or URL: `gh issue view <n> --comments` from the main checkout. Read the linked
   parent issues and design documents.
-- Pick a kebab-case task slug. Pick the branch name with the repo's own rules (read its
-  `CLAUDE.md`, `AGENTS.md` or contributing guide). Confirm slug and branch with the user in one
-  line.
 
-## Step 2 - Prepare the worktree
+### Pick the lane
 
-Run in the background, because the install can take minutes:
+Run `$TASK list` first, then take the first case that fits:
+
+1. **A lane for this task exists** (the user names it, its worktree or its branch, or a lane's
+   task or branch matches the task): resume it. See "Resume a lane".
+2. **The session already runs in a worktree that is not a lane** (`git rev-parse --git-dir`
+   contains `/worktrees/`), or the user names one: adopt it, with its branch and files as they
+   are: `$TASK prepare --worktree <path>`. Do not make a second worktree next to it.
+3. **The branch exists** (a PR to review, a pushed branch, a teammate's branch): a new lane on
+   that branch: `$TASK prepare --task <slug> --branch <branch>`. If the branch is checked out in
+   another worktree, `prepare` names it: adopt that worktree instead.
+4. **Nothing fits**: a new lane on a new branch.
+
+Say in one line which case you chose and why. In cases 3 and 4, pick a kebab-case task slug, and
+the branch name with the repo's own rules (read its `CLAUDE.md`, `AGENTS.md` or contributing
+guide). Confirm slug and branch with the user in one line.
+
+The user asks to work in the main checkout itself: that is not a lane. Work there with their Metro
+and simulator, as they ask, without `$TASK`.
+
+### Resume a lane
+
+1. `$TASK status --worktree <path>`.
+2. Metro: if the line says it serves this worktree, keep it; Metro's output still goes to the
+   lane's log. If it is not running, start it (Step 3).
+3. If the branch moved since the lane was prepared (a pull, a rebase, the user's own commits),
+   run the install in the worktree when the lockfile changed, then `$TASK native-check`.
+4. Start a new Metro steward (Step 4): the one from an earlier session is gone.
+
+## Step 2 - Prepare the lane
+
+Run in the background, because the install can take minutes. One of:
 
 ```bash
-$TASK prepare --task <slug> --branch <branch>
+$TASK prepare --task <slug> --branch <branch>   # a new worktree
+$TASK prepare --worktree <path> [--task <slug>]  # adopt an existing worktree
 ```
 
-Add `--simulator "<name or udid>"` only when the user names a simulator. It must be shut down and
-free of leases; otherwise `prepare` stops with an error. `remove` never deletes a simulator the
-user named.
+A new worktree: `prepare` fetches the base and creates the worktree. When `--branch` names a branch
+that exists, locally or on the remote, the worktree checks it out (a remote one gets a local branch
+that tracks it); otherwise it creates a new branch from the base, with no upstream.
 
-It fetches the base, creates the worktree and the branch (no upstream), reserves a port, links the
-local files, installs, computes the native fingerprint, creates the task's simulator, boots it,
-installs a dev build, and prints a `STATE {...}` line. Several `prepare` runs can go in parallel:
-a lock serialises the git steps and the port choice. Tell the user three things from the output:
+An adopted worktree keeps its branch, its files and its `node_modules`: `prepare` installs only
+when `node_modules` is missing. The task slug defaults to the folder name. `remove` releases an
+adopted lane and never deletes its worktree.
+
+Then both reserve a port, link the missing local files, compute the native fingerprint, create the
+task's simulator, boot it, install a dev build, and print a `STATE {...}` line. Several `prepare`
+runs can go in parallel: a lock serialises the git steps and the port choice.
+
+Add `--simulator "<name or udid>"` when the user names a simulator. A running one is fine when the
+user names it: the app on it connects to this lane's Metro instead, and `stop` leaves it running.
+`prepare` refuses the login template, a simulator another lane uses, and one leased by another
+tool. `remove` never deletes a simulator the user named. To move an existing lane to another
+simulator: `$TASK stop`, then `$TASK prepare --worktree <path> --simulator "<name>"`; the lane's
+own previous simulator is deleted.
+
+Tell the user three things from the output:
 - `Simulator:`: a clone of the template (logged in) or a fresh device (log in by hand).
 - The template's login age. A `WARNING` line means the login may have expired.
 - `Dev build:`: verified (matches the fingerprint) or `UNVERIFIED`.
@@ -110,6 +154,9 @@ one app connected, on that simulator. Add `--clear` to reset Metro's cache.
 On a fresh simulator (not a clone), iOS asks "Open in <app>?" the first time. Watch the simulator
 and tap Open, or `metro` gives up after 120 s and stops Metro. A clone of the template already
 answered it.
+
+If `metro` says Metro already serves this worktree, keep that Metro: do not stop it to start
+another.
 
 Wait for the line `Connected one app target on port <port>` in the log (Monitor with an
 until-loop on `grep -q`, not polling). If Metro exits, read the log tail and stop. Then run
@@ -218,11 +265,14 @@ Follow the repo's own instructions (`CLAUDE.md`, `AGENTS.md`) from the worktree:
 ## Step 7 - Clean up (only on the user's word)
 
 1. `$TASK stop --worktree <path>`: stops this worktree's Metro (it checks that the port serves this
-   worktree) and shuts its simulator down.
+   worktree) and shuts its simulator down. A simulator the user named that was running when the
+   lane took it stays running.
 2. Tell the steward to stop (or stop messaging it).
 3. `$TASK remove --worktree <path>`: removes the worktree and deletes the simulator that `prepare`
    created for it. It refuses uncommitted changes and keeps the branch. Delete the branch only
-   after its PR merges, and only with a yes.
+   after its PR merges, and only with a yes. For an adopted worktree, `remove` only releases the
+   lane (its port, its record and the simulator `prepare` created): the worktree, its changes and
+   its branch stay.
 
 ## When something is off
 
