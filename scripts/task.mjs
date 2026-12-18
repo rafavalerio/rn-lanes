@@ -6,6 +6,10 @@
 //   setup [--write] [--set key=value ...]   detect this repo's settings; --write saves them
 //   config                                   print the saved settings and where they come from
 //   prepare --task <slug> [--branch <name>] [--base <ref>] [--skip-install] [--simulator <name|udid>]
+//                                            a new worktree; --branch may name an existing local or remote branch
+//   prepare --worktree <path> [--task <slug>] [--skip-install] [--simulator <name|udid>]
+//                                            make an existing worktree a lane (keeps its branch and files);
+//                                            on a lane, --simulator switches its simulator
 //   metro [--worktree <path>] [--clear]      start Metro for the task and connect its simulator (runs until stopped)
 //   status [--worktree <path>]
 //   list                                     every task, the template, saved builds, leftovers
@@ -13,17 +17,20 @@
 //   native-check [--worktree <path>]         compare the native fingerprint with the installed build
 //   save-build [--worktree <path>] [--app <X.app>] [--force]   after a native build
 //   install-build [--worktree <path>]        install the saved build that matches the worktree
-//   stop [--worktree <path>]                 stop Metro, shut the simulator down
-//   remove [--worktree <path>]               remove the worktree and its simulator (refuses a dirty tree)
+//   stop [--worktree <path>]                 stop Metro, shut the simulator down (one the user named and
+//                                            that was running stays running)
+//   remove [--worktree <path>]               remove the worktree and its simulator (refuses a dirty tree);
+//                                            an adopted worktree stays: remove only releases the lane
 //   dev-builds                               saved (verified) builds, then other copies on disk
 //   template [--port <metro port>] | template --seal | template --status
 //
 // Settings: see lib/config.mjs. State per task: <worktree git dir>/rn-lanes.json (never tracked).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { derive, detect, expoCommandFor, loadConfig, mainRepoOf, missingKeys, saveConfig } from "./lib/config.mjs";
+import { branchWorktree, shutsDownOnStop, simulatorRefusal, taskSlugFor } from "./lib/lane.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FINGERPRINT = join(HERE, "fingerprint.cjs");
@@ -40,6 +47,8 @@ const day = (ms) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 const readJson = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+// Paths through a symlink (/tmp and /private/tmp) count as the same.
+const samePath = (a, b) => { try { return realpathSync(a) === realpathSync(b); } catch { return a === b; } };
 const pidAlive = (pid) => { try { return !!pid && process.kill(pid, 0); } catch { return false; } };
 
 const FLAGS = { "--skip-install": "skipInstall", "--seal": "seal", "--status": "status", "--yes": "yes", "--force": "force", "--write": "write", "--clear": "clear" };
@@ -128,9 +137,15 @@ function worktreeRoot(path) {
 const stateFile = (root) => join(resolve(root, run("git", ["-C", root, "rev-parse", "--git-dir"])), "rn-lanes.json");
 function readState(root) {
   const state = readJson(stateFile(root));
-  if (!state) fail(`No task state in ${root}. Run prepare first.`);
-  return state;
+  if (state) return state;
+  if (root === REPO) fail(`${root} is the main checkout, not a lane. Lane commands work in a lane's worktree.`);
+  fail(`${root} is not a lane yet. To make it one, keeping its branch and files: prepare --worktree ${root}`);
 }
+// The lane state of a folder, or null when it is not a lane (or not a git checkout).
+const laneStateAt = (path) => {
+  const gitDir = existsSync(path) && tryRun("git", ["-C", path, "rev-parse", "--git-dir"]);
+  return gitDir ? readJson(join(resolve(path, gitDir), "rn-lanes.json")) : null;
+};
 const writeState = (root, state) => writeFileSync(stateFile(root), JSON.stringify(state, null, 2) + "\n");
 
 // Every task's state, from the main repo's worktree metadata. This also finds a task whose folder
@@ -181,14 +196,20 @@ function newestRuntimeFor(deviceType) {
 }
 const createSimulator = (name) => run("xcrun", ["simctl", "create", name, X.cfg.deviceType, newestRuntimeFor(X.cfg.deviceType)]);
 
-// An explicit choice: exact name or udid. It must be shut down and free of leases.
-function explicitSimulator(wanted) {
-  const leased = new Set(leases().map((lease) => lease.udid.toLowerCase()));
+// An explicit choice: exact name or udid. Booted or shut down, but not the template, not leased by
+// another tool, and not another lane's. `root` is the lane it is for (its own claim does not count).
+function explicitSimulator(wanted, root) {
   const sim = devices().find((d) => d.udid.toLowerCase() === wanted.toLowerCase() || d.name === wanted);
   if (!sim) fail(`No available simulator named or with udid "${wanted}".`);
-  if (leased.has(sim.udid.toLowerCase())) fail(`${sim.name} (${sim.udid}) is held by another session.`);
-  if (sim.state !== "Shutdown") fail(`${sim.name} (${sim.udid}) is ${sim.state}; another process may use it. Shut it down first.`);
-  return { sim, created: false, fromTemplate: false, note: "the simulator you named" };
+  const claimedBy = new Map(taskStates().filter((s) => s.udid && !samePath(s.path, root)).map((s) => [s.udid.toLowerCase(), s.task]));
+  const leased = new Set(leases().map((lease) => lease.udid.toLowerCase()));
+  const refusal = simulatorRefusal(sim, { templateName: X.templateName, leased, claimedBy });
+  if (refusal) fail(refusal);
+  const wasBooted = sim.state === "Booted";
+  const note = wasBooted
+    ? "the simulator you named; it was already running, so stop leaves it running, and the app on it now connects to this lane's Metro"
+    : "the simulator you named";
+  return { sim, created: false, fromTemplate: false, wasBooted, note };
 }
 
 // The default: a new simulator for this task only. A clone of the sealed template carries its
@@ -353,39 +374,133 @@ function fetchBase(base) {
   if (!tryRun("git", ["-C", REPO, "rev-parse", "--verify", "--quiet", `${base}^{commit}`])) fail(`Base ${base} is not a commit in ${REPO}.`);
 }
 
+// Fetches `branch` from the base's remote (or origin). Returns "<remote>/<branch>" when the remote
+// has it, else null.
+function remoteBranch(base, branch) {
+  const remotes = (tryRun("git", ["-C", REPO, "remote"]) || "").split("\n").filter(Boolean);
+  const first = base.split("/")[0];
+  const remote = remotes.includes(first) ? first : remotes.includes("origin") ? "origin" : null;
+  if (!remote || tryRun("git", ["-C", REPO, "fetch", remote, branch]) === null) return null;
+  return tryRun("git", ["-C", REPO, "rev-parse", "--verify", "--quiet", `refs/remotes/${remote}/${branch}`]) ? `${remote}/${branch}` : null;
+}
+
+const SLUG = /^[a-z0-9][a-z0-9-]*$/;
+function checkTask(task) {
+  if (!task || !SLUG.test(task)) fail("--task must be a kebab-case slug, e.g. profile-header");
+  if (task === "template") fail("--task template is reserved for the login template simulator.");
+  const other = taskStates().find((s) => s.task === task);
+  if (other) fail(`Lane ${task} already exists, in ${other.path}. Resume it (status --worktree ${other.path}), or pick another --task.`);
+}
+
+// Checks the simulator choice before any work, so a bad choice fails before the worktree and the install.
+function checkSimulator(task, root) {
+  if (opts.simulator) return explicitSimulator(opts.simulator, root);
+  const name = X.taskSimulatorName(task);
+  if (byName(name)) fail(`A simulator named "${name}" already exists. Pass --simulator "${name}" to use it, run list and prune, or pick another --task.`);
+}
+
+// Git allows one checkout per branch: point at the checkout that has it.
+function branchTaken(branch, where) {
+  if (where === REPO) fail(`Branch ${branch} is checked out in the main checkout, which is the engineer's. Ask them to switch it to another branch first, or work in the main checkout if they ask you to.`);
+  const lane = laneStateAt(where);
+  fail(lane
+    ? `Branch ${branch} is lane ${lane.task}, in ${where}. Resume that lane: status --worktree ${where}`
+    : `Branch ${branch} is checked out in the worktree ${where}. Make that worktree a lane instead: prepare --worktree ${where}`);
+}
+
+// A new lane in a new worktree. --branch may name a branch that exists, locally or on the remote:
+// the lane then works on it instead of starting a new one from the base.
 function prepare() {
-  if (!opts.task || !/^[a-z0-9][a-z0-9-]*$/.test(opts.task)) fail("--task must be a kebab-case slug, e.g. profile-header");
-  if (opts.task === "template") fail("--task template is reserved for the login template simulator.");
+  if (opts.worktree) {
+    if (opts.branch || opts.base) fail("--branch and --base do not go with --worktree: an existing worktree keeps its own branch.");
+    return prepareExisting();
+  }
+  checkTask(opts.task);
   const base = opts.base || X.cfg.baseRef;
   const branch = opts.branch || opts.task;
   const path = X.worktreePath(opts.task);
-  if (existsSync(path)) fail(`${path} already exists. Use status --worktree ${path}, or pick another --task.`);
-  if (tryRun("git", ["-C", REPO, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]))
-    fail(`Branch ${branch} already exists. Pass another --branch.`);
+  if (existsSync(path)) {
+    const lane = laneStateAt(path);
+    fail(lane
+      ? `${path} is already lane ${lane.task}. Resume it: status --worktree ${path}`
+      : `${path} already exists. To make it a lane, keeping its branch and files: prepare --worktree ${path}. Or pick another --task.`);
+  }
+  const local = !!tryRun("git", ["-C", REPO, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+  if (local && !opts.branch) fail(`Branch ${branch} already exists. To work on it in this lane, pass --branch ${branch}; for a new branch, pass another --branch.`);
+  if (local) {
+    const where = branchWorktree(run("git", ["-C", REPO, "worktree", "list", "--porcelain"]), branch);
+    if (where) branchTaken(branch, where);
+  }
+  checkSimulator(opts.task, path);
 
+  let how;
   const state = withPrepareLock(() => {
-    fetchBase(base);
-    // --no-track: the branch does not track the base (push sets its own upstream), and git writes
-    // nothing to .git/config, which another prepare may hold locked.
-    run("git", ["-C", REPO, "worktree", "add", "--no-track", "-b", branch, path, base]);
-    const s = { task: opts.task, branch, base, path, port: freePort(), log: X.taskLog(opts.task), createdAt: new Date().toISOString() };
+    if (local) {
+      run("git", ["-C", REPO, "worktree", "add", path, branch]);
+      how = `the existing branch ${branch}`;
+    } else {
+      const remote = opts.branch ? remoteBranch(base, branch) : null;
+      if (remote) {
+        // The local branch tracks the remote one, so pull and push work as in any checkout of it.
+        run("git", ["-C", REPO, "worktree", "add", "--track", "-b", branch, path, remote]);
+        how = `a new local branch ${branch} that tracks ${remote}`;
+      } else {
+        fetchBase(base);
+        // --no-track: the branch does not track the base (push sets its own upstream), and git writes
+        // nothing to .git/config, which another prepare may hold locked.
+        run("git", ["-C", REPO, "worktree", "add", "--no-track", "-b", branch, path, base]);
+        how = `a new branch ${branch} from ${base}`;
+      }
+    }
+    const s = { task: opts.task, branch, base, path, port: freePort(), log: X.taskLog(opts.task), createdAt: new Date().toISOString(), createdWorktree: true };
     writeState(path, s);
     return s;
   });
-  console.log(`Worktree ${path} on new branch ${branch} from ${base} (${run("git", ["-C", path, "rev-parse", "--short", "HEAD"])}).`);
+  console.log(`Worktree ${path} on ${how} (${run("git", ["-C", path, "rev-parse", "--short", "HEAD"])}).`);
   console.log(`Reserved Metro port ${state.port} for this task.`);
+  setUpLane(path, state, !opts.skipInstall);
+}
 
+// prepare --worktree: makes an existing worktree a lane, with its branch and files as they are. On
+// a worktree that is already a lane, --simulator switches the lane's simulator.
+function prepareExisting() {
+  const root = worktreeRoot(opts.worktree);
+  if (root === REPO) fail(`${root} is the main checkout, which is the engineer's. Work there only when they ask, with their own Metro and simulator. A lane is a worktree.`);
+  const existing = laneStateAt(root);
+  if (existing && opts.simulator) return switchSimulator(root, existing);
+  if (existing) {
+    console.log(`${root} is already lane ${existing.task}. Nothing to prepare: resume it (status, then metro if Metro is not running).`);
+    return console.log(`\nSTATE ${JSON.stringify(existing)}`);
+  }
+  const task = opts.task || taskSlugFor(basename(root), X.repoName);
+  checkTask(task);
+  checkSimulator(task, root);
+  const branch = tryRun("git", ["-C", root, "branch", "--show-current"]) || "(detached)";
+  const state = withPrepareLock(() => {
+    const s = { task, branch, base: X.cfg.baseRef, path: root, port: freePort(), log: X.taskLog(task), createdAt: new Date().toISOString(), createdWorktree: false };
+    writeState(root, s);
+    return s;
+  });
+  console.log(`Made ${root} lane ${task}, on its branch ${branch} (${run("git", ["-C", root, "rev-parse", "--short", "HEAD"])}). Its files stay as they are; remove only releases the lane and never deletes this worktree.`);
+  console.log(`Reserved Metro port ${state.port} for this task.`);
+  const installed = existsSync(join(root, "node_modules"));
+  if (installed && !opts.skipInstall) console.log("Dependencies are already installed, so the install is skipped. If the lockfile changed since, run the install in the worktree, then install-build.");
+  setUpLane(root, state, !opts.skipInstall && !installed);
+}
+
+// The steps every new lane shares: local files, install, fingerprint, simulator, dev build.
+function setUpLane(path, state, install) {
   for (const file of X.cfg.linkFiles || []) {
     const source = join(REPO, file);
     const link = join(path, file);
     if (!existsSync(source)) { console.log(`Not linked: ${file} does not exist in ${REPO}.`); continue; }
-    if (existsSync(link)) continue;
+    try { lstatSync(link); continue; } catch {} // a file or a link is there already, even a broken link
     mkdirSync(dirname(link), { recursive: true });
     symlinkSync(source, link);
     console.log(`Linked ${file} to the main checkout's file.`);
   }
 
-  if (!opts.skipInstall) {
+  if (install) {
     const [cmd, ...args] = X.cfg.installCommand;
     console.log(`Running ${X.cfg.installCommand.join(" ")}...`);
     const result = spawnSync(cmd, args, { cwd: path, stdio: "inherit" });
@@ -395,9 +510,9 @@ function prepare() {
   console.log("Computing the iOS native fingerprint...");
   state.fingerprint = fingerprintOf(path);
 
-  const { sim, created, fromTemplate, note } = opts.simulator ? explicitSimulator(opts.simulator) : newTaskSimulator(opts.task);
+  const { sim, created, fromTemplate, wasBooted, note } = opts.simulator ? explicitSimulator(opts.simulator, path) : newTaskSimulator(state.task);
   // Save the state before the boot, so remove still finds a simulator this run created if a later step fails.
-  Object.assign(state, { udid: sim.udid, simulator: sim.name, createdSimulator: created });
+  Object.assign(state, { udid: sim.udid, simulator: sim.name, createdSimulator: created, simulatorWasBooted: !!wasBooted });
   writeState(path, state);
   const build = ensureDevBuild(sim, state.fingerprint, fromTemplate ? templateMeta().buildHash : null);
   state.buildHash = build.hash;
@@ -409,6 +524,29 @@ function prepare() {
   console.log(`\nSTATE ${JSON.stringify(state)}`);
 }
 
+// Moves a lane to the simulator the engineer named. The lane's own previous simulator (one prepare
+// created) is deleted; one the engineer named before goes back as it was.
+function switchSimulator(root, s) {
+  if (listener(s.port)) fail(`Metro runs on port ${s.port}. Run stop --worktree ${root} first, then switch, then start metro again.`);
+  const { sim, wasBooted, note } = explicitSimulator(opts.simulator, root);
+  if (sim.udid === s.udid) return console.log(`${sim.name} is already the simulator of lane ${s.task}.`);
+  const before = { ...s };
+  Object.assign(s, { udid: sim.udid, simulator: sim.name, createdSimulator: false, simulatorWasBooted: wasBooted, buildHash: null });
+  writeState(root, s);
+  if (before.udid && byUdid(before.udid)) {
+    if (before.createdSimulator) deleteSimulator(before.udid, before.simulator);
+    else if (shutsDownOnStop(before) && tryRun("xcrun", ["simctl", "shutdown", before.udid]) !== null) console.log(`Shut down ${before.simulator}, the lane's previous simulator.`);
+  }
+  console.log("Computing the iOS native fingerprint...");
+  s.fingerprint = fingerprintOf(root);
+  const build = ensureDevBuild(sim, s.fingerprint, null);
+  s.buildHash = build.hash;
+  writeState(root, s);
+  console.log(`Simulator: ${sim.name} (${sim.udid}), ${note}.`);
+  console.log(`Dev build: ${build.message}.`);
+  console.log(`\nSTATE ${JSON.stringify(s)}`);
+}
+
 // Starts Metro for the task, opens the dev build on the task's simulator through its dev-client
 // link, and checks that exactly that simulator connected. Runs until Metro stops.
 async function metro() {
@@ -416,6 +554,7 @@ async function metro() {
   const s = readState(root);
   const port = s.port;
   const pid = listener(port);
+  if (pid && servedRoot(pid) === root) fail(`Metro already serves this worktree on port ${port} (PID ${pid}). Keep using it; run stop first only to restart it.`);
   if (pid) fail(`Port ${port} already has a listener (PID ${pid}, serving ${servedRoot(pid)}). Run stop first.`);
   const sim = byUdid(s.udid) || fail(`The task simulator ${s.simulator} (${s.udid}) is missing.`);
   const [cmd, ...args] = expoCommandFor(X.cfg.packageManager);
@@ -466,9 +605,9 @@ function status() {
   const serves = servedRoot(pid);
   const sim = byUdid(s.udid);
   console.log(`Task       ${s.task}  (branch ${run("git", ["-C", root, "branch", "--show-current"])})`);
-  console.log(`Worktree   ${root}`);
+  console.log(`Worktree   ${root}${s.createdWorktree === false ? "  (adopted: remove only releases the lane)" : ""}`);
   console.log(`Metro      port ${s.port}: ${pid ? `PID ${pid}, serves ${serves}${serves === root ? "" : "  <-- NOT this worktree"}` : "not running"}`);
-  console.log(`Simulator  ${sim ? `${sim.name} ${sim.state}` : "missing"} (${s.udid || "none"})`);
+  console.log(`Simulator  ${sim ? `${sim.name} ${sim.state}` : "missing"} (${s.udid || "none"})${s.createdSimulator === false ? "  (named by the user: remove keeps it)" : ""}`);
   console.log(`Dev build  ${s.buildHash ? `verified, fingerprint ${short(s.buildHash)}` : "UNVERIFIED (run native-check)"}`);
   console.log(`Log        ${s.log}`);
   console.log(`Uncommitted ${run("git", ["-C", root, "status", "--porcelain"]).split("\n").filter(Boolean).length} file(s)`);
@@ -578,7 +717,8 @@ function stop() {
     process.kill(Number(pid), "SIGINT");
     console.log(`Sent SIGINT to Metro PID ${pid} on port ${s.port}.`);
   } else console.log(`No Metro on port ${s.port}.`);
-  if (s.udid && tryRun("xcrun", ["simctl", "shutdown", s.udid]) !== null) console.log(`Shut down ${s.simulator}.`);
+  if (s.udid && !shutsDownOnStop(s)) console.log(`Left ${s.simulator} running: it was running when the lane took it.`);
+  else if (s.udid && tryRun("xcrun", ["simctl", "shutdown", s.udid]) !== null) console.log(`Shut down ${s.simulator}.`);
 }
 
 function deleteSimulator(udid, name) {
@@ -591,14 +731,22 @@ function remove() {
   const root = worktreeRoot(opts.worktree);
   if (root === REPO) fail("Refusing to remove the main checkout.");
   const s = readState(root);
+  // A worktree that prepare --worktree adopted is not the lane's to delete: remove only releases it.
+  const adopted = s.createdWorktree === false;
   if (listener(s.port)) fail(`Metro still runs on port ${s.port}. Run stop first.`);
-  if (run("git", ["-C", root, "status", "--porcelain"])) fail("The worktree has uncommitted changes. Commit or discard them first.");
+  if (!adopted && run("git", ["-C", root, "status", "--porcelain"])) fail("The worktree has uncommitted changes. Commit or discard them first.");
   if (s.createdSimulator && s.udid && leases().some((lease) => lease.udid.toLowerCase() === s.udid.toLowerCase()))
     fail(`${s.simulator} is still leased by a Metro session. Run stop first.`);
-  run("git", ["-C", REPO, "worktree", "remove", root]);
-  console.log(`Removed worktree ${root}. Branch ${s.branch} is kept; delete it after its PR merges.`);
+  if (adopted) {
+    rmSync(stateFile(root), { force: true });
+    console.log(`Released lane ${s.task}: its port is free again. The worktree ${root} and its branch stay as they are.`);
+  } else {
+    run("git", ["-C", REPO, "worktree", "remove", root]);
+    console.log(`Removed worktree ${root}. Branch ${s.branch} is kept; delete it after its PR merges.`);
+  }
   // Only a simulator that prepare created for this task; never one the engineer named.
   if (s.createdSimulator && byUdid(s.udid)) deleteSimulator(s.udid, s.simulator);
+  else if (s.udid && byUdid(s.udid)) console.log(`Kept ${s.simulator}: the user named it for this lane.`);
   rmSync(s.log, { force: true });
 }
 
@@ -620,8 +768,8 @@ function list() {
     const pid = listener(s.port);
     const sim = byUdid(s.udid);
     const dirty = run("git", ["-C", s.path, "status", "--porcelain"]).split("\n").filter(Boolean).length;
-    console.log(`${s.task}\n  ${s.path} (${run("git", ["-C", s.path, "branch", "--show-current"])}), ${dirty} uncommitted`);
-    console.log(`  Metro ${s.port}: ${pid ? `running (PID ${pid})` : "stopped"}; simulator ${sim ? `${sim.name} ${sim.state}` : "missing"}; dev build ${s.buildHash ? `verified ${short(s.buildHash)}` : "unverified"}`);
+    console.log(`${s.task}${s.createdWorktree === false ? " (adopted worktree)" : ""}\n  ${s.path} (${run("git", ["-C", s.path, "branch", "--show-current"])}), ${dirty} uncommitted`);
+    console.log(`  Metro ${s.port}: ${pid ? `running (PID ${pid})` : "stopped"}; simulator ${sim ? `${sim.name} ${sim.state}${s.createdSimulator === false ? ", named by the user" : ""}` : "missing"}; dev build ${s.buildHash ? `verified ${short(s.buildHash)}` : "unverified"}`);
   }
   const t = byName(X.templateName);
   console.log(`\nTemplate: ${t ? `${t.state}. ${loginAgeNote()}` : "none"}`);
